@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "middleclickswap",
+  "version": "${version}",
+  "name": "Middle Click Swap",
+  "description": "Middle click while looking at an entity: swap to a chosen hotbar slot, left-click (attack), and swap back, all in the same tick.",
+  "authors": ["You"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.example.middleclickswap.MiddleClickSwapClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
