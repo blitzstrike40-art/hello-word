@@ -10,6 +10,7 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.Entity;
 import net.minecraft.network.packet.c2s.play.UpdateSelectedSlotC2SPacket;
+import net.minecraft.text.Text;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.EntityHitResult;
@@ -22,14 +23,18 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Middle Click Swap (Minecraft 1.21.11, Fabric)
  *
- * Middle click (rebindable) while looking at an entity:
- *   swap to slot 2 -> attack (left click) -> swap back to slot 1, all in the same tick.
+ * Press the key (default: middle mouse) while looking at an entity:
+ *   swap to slot 2 + attack (left click) at the same time,
+ *   then delayMs later (default 10 ms) swap back to slot 1.
  *
- * Config: config/middleclickswap.properties  (swapSlot, returnSlot; hotbar numbers 1-9)
+ * Config: config/middleclickswap.properties (swapSlot, returnSlot, delayMs, debug)
  * Key:    Options > Controls > Middle Click Swap
  */
 public class MiddleClickSwapClient implements ClientModInitializer {
@@ -39,6 +44,15 @@ public class MiddleClickSwapClient implements ClientModInitializer {
 
     private int swapSlot = 2;
     private int returnSlot = 1;
+    private long delayMs = 10;
+    private boolean debug = true; // shows a short message on the action bar; set false once it works
+
+    // 10 ms is shorter than a game tick (50 ms), so a real timer is used
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "middleclickswap-timer");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Override
     public void onInitializeClient() {
@@ -65,21 +79,27 @@ public class MiddleClickSwapClient implements ClientModInitializer {
 
     private void doSwapHit(MinecraftClient client, ClientPlayerEntity player) {
         HitResult hit = client.crosshairTarget;
-        if (!(hit instanceof EntityHitResult entityHit)) return;
+        if (!(hit instanceof EntityHitResult entityHit)) {
+            if (debug) player.sendMessage(Text.literal("[Swap] key pressed, but no entity targeted"), true);
+            return;
+        }
         Entity target = entityHit.getEntity();
 
-        // swap to slot 2
+        // swap to slot 2 and attack in the same tick
         player.getInventory().setSelectedSlot(swapSlot - 1);
         // attackEntity() syncs the selected slot to the server before the attack packet
         client.interactionManager.attackEntity(player, target);
         player.swingHand(Hand.MAIN_HAND);
+        if (debug) player.sendMessage(Text.literal("[Swap] hit with slot " + swapSlot), true);
 
-        // swap back to slot 1 right away
-        int back = returnSlot - 1;
-        player.getInventory().setSelectedSlot(back);
-        if (player.networkHandler != null) {
-            player.networkHandler.sendPacket(new UpdateSelectedSlotC2SPacket(back));
-        }
+        // swap back to slot 1 after the delay
+        final int back = returnSlot - 1;
+        scheduler.schedule(() -> client.execute(() -> {
+            ClientPlayerEntity p = client.player;
+            if (p == null || p.networkHandler == null) return;
+            p.getInventory().setSelectedSlot(back);
+            p.networkHandler.sendPacket(new UpdateSelectedSlotC2SPacket(back));
+        }), delayMs, TimeUnit.MILLISECONDS);
     }
 
     private static int clampSlot(int s) { return Math.max(1, Math.min(9, s)); }
@@ -91,6 +111,8 @@ public class MiddleClickSwapClient implements ClientModInitializer {
             p.load(in);
             swapSlot = clampSlot(Integer.parseInt(p.getProperty("swapSlot", "2").trim()));
             returnSlot = clampSlot(Integer.parseInt(p.getProperty("returnSlot", "1").trim()));
+            delayMs = Math.max(0, Long.parseLong(p.getProperty("delayMs", "10").trim()));
+            debug = Boolean.parseBoolean(p.getProperty("debug", "true").trim());
         } catch (IOException | NumberFormatException e) {
             e.printStackTrace();
         }
@@ -100,8 +122,10 @@ public class MiddleClickSwapClient implements ClientModInitializer {
         Properties p = new Properties();
         p.setProperty("swapSlot", Integer.toString(swapSlot));
         p.setProperty("returnSlot", Integer.toString(returnSlot));
+        p.setProperty("delayMs", Long.toString(delayMs));
+        p.setProperty("debug", Boolean.toString(debug));
         try (OutputStream out = Files.newOutputStream(CONFIG)) {
-            p.store(out, "Middle Click Swap - hotbar slots 1-9");
+            p.store(out, "Middle Click Swap - slots 1-9, delayMs before swapping back, debug shows action bar messages");
         } catch (IOException e) {
             e.printStackTrace();
         }
