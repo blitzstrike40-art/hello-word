@@ -44,10 +44,10 @@ public class MiddleClickSwapClient implements ClientModInitializer {
 
     private int swapSlot = 2;
     private int returnSlot = 1;
-    private long delayMs = 10;
+    private long delayMs = 50;
     private boolean debug = true; // shows a short message on the action bar; set false once it works
 
-    // 10 ms is shorter than a game tick (50 ms), so a real timer is used
+  // 50 ms = 1 game tick; timer still used to avoid racing the next tick's own packets 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "middleclickswap-timer");
         t.setDaemon(true);
