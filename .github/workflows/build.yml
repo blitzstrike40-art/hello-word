@@ -11,8 +11,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - run: chmod +x gradlew
-      - run: ./gradlew build --no-daemon
+      - name: Install Gradle 9.5.1
+        run: |
+          curl -fsSL https://services.gradle.org/distributions/gradle-9.5.1-bin.zip -o gradle.zip
+          unzip -q gradle.zip
+      - name: Build
+        run: ./gradle-9.5.1/bin/gradle build --no-daemon
       - uses: actions/upload-artifact@v6
         with:
           name: middle-click-swap
