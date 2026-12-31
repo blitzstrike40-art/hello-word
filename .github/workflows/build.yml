@@ -23,7 +23,7 @@ jobs:
 
       - name: Build mod
         working-directory: middle-click-swap/middle-click-swap
-        run: ../../gradle-9.5.1/bin/gradle build --no-daemon
+        run: ../../gradle-9.8/bin/gradle build --no-daemon
 
       - uses: actions/upload-artifact@v6
         with:
