@@ -41,7 +41,7 @@ public final class MiddleClickSwapClient implements ClientModInitializer {
 
     private int swapSlot = 2;
     private int returnSlot = 1;
-    private long delayMs = 27;
+    private long delayMs = 35;
     private boolean debug = true;
 
     private boolean pendingReturn = false;
