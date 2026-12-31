@@ -119,7 +119,7 @@ public final class MiddleClickSwapClient implements ClientModInitializer {
 
         // Schedule return for the next client tick.
         pendingReturn = true;
-        returnTicks = 1;
+        returnTicks = 3;
     }
 
     private static void returnToSlot(
