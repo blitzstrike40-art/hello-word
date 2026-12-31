@@ -1,5 +1,8 @@
 name: build
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -8,14 +11,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.2.1
-      - run: gradle build
-        working-directory: middle-click-swap/middle-click-swap
+          java-version: '25'
+      - run: chmod +x gradlew
+      - run: ./gradlew build --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: middle-click-swap-jar
-          path: middle-click-swap/middle-click-swap/build/libs/*.jar
-        
+          name: middle-click-swap
+          path: build/libs/*.jar
