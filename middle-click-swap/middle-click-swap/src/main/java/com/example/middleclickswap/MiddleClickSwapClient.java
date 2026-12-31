@@ -1,21 +1,22 @@
 package com.example.middleclickswap;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.entity.Entity;
-import net.minecraft.network.packet.c2s.play.UpdateSelectedSlotC2SPacket;
-import net.minecraft.text.Text;
-import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.hit.EntityHitResult;
-import net.minecraft.util.hit.HitResult;
-import org.lwjgl.glfw.GLFW;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,107 +28,117 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Middle Click Swap (Minecraft 1.21.11, Fabric)
- *
- * Press the key (default: middle mouse) while looking at an entity:
- *   swap to slot 2 + attack (left click) at the same time,
- *   then delayMs later (default 10 ms) swap back to slot 1.
- *
- * Config: config/middleclickswap.properties (swapSlot, returnSlot, delayMs, debug)
- * Key:    Options > Controls > Middle Click Swap
- */
-public class MiddleClickSwapClient implements ClientModInitializer {
-    private static final Path CONFIG = FabricLoader.getInstance().getConfigDir().resolve("middleclickswap.properties");
+public final class MiddleClickSwapClient implements ClientModInitializer {
+    private static final String MOD_ID = "middleclickswap";
+    private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+    private static final Path CONFIG =
+            FabricLoader.getInstance().getConfigDir().resolve("middleclickswap.properties");
 
-    private static KeyBinding triggerKey;
+    // Middle mouse button is 2 in GLFW numbering (left 0, right 1, middle 2).
+    private static final int MIDDLE_MOUSE_BUTTON = 2;
 
-    private int swapSlot = 2;
-    private int returnSlot = 1;
-    private long delayMs = 50;
-    private boolean debug = true; // shows a short message on the action bar; set false once it works
+    private static KeyMapping triggerKey;
 
-  // 50 ms = 1 game tick; timer still used to avoid racing the next tick's own packets 
+    private int swapSlot = 2;     // 1-9 as numbered on screen
+    private int returnSlot = 1;   // 1-9 as numbered on screen
+    private long delayMs = 10;
+    private boolean debug = true;
+
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "middleclickswap-timer");
-        t.setDaemon(true);
-        return t;
+        Thread thread = new Thread(r, "middleclickswap-timer");
+        thread.setDaemon(true);
+        return thread;
     });
 
     @Override
     public void onInitializeClient() {
         loadConfig();
 
-        KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("middleclickswap", "main"));
-        triggerKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.middleclickswap.trigger", InputUtil.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_MIDDLE, category));
+        KeyMapping.Category category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath(MOD_ID, "main"));
+        triggerKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.middleclickswap.trigger",
+                InputConstants.Type.MOUSE,
+                MIDDLE_MOUSE_BUTTON,
+                category));
 
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
     }
 
-    private void onTick(MinecraftClient client) {
-        ClientPlayerEntity player = client.player;
-        if (player == null || client.interactionManager == null) {
-            while (triggerKey.wasPressed()) { }
+    private void onTick(Minecraft mc) {
+        LocalPlayer player = mc.player;
+        if (player == null || mc.gameMode == null) {
             return;
         }
-        while (triggerKey.wasPressed()) {
-            if (client.currentScreen != null) continue;
-            doSwapHit(client, player);
+        // Vanilla only registers world clicks while no screen is open, so no screen check here.
+        while (triggerKey.consumeClick()) {
+            doSwapHit(mc, player);
         }
     }
 
-    private void doSwapHit(MinecraftClient client, ClientPlayerEntity player) {
-        HitResult hit = client.crosshairTarget;
+    private void doSwapHit(Minecraft mc, LocalPlayer player) {
+        HitResult hit = mc.hitResult;
         if (!(hit instanceof EntityHitResult entityHit)) {
-            if (debug) player.sendMessage(Text.literal("[Swap] key pressed, but no entity targeted"), true);
+            if (debug) {
+                player.sendSystemMessage(Component.literal("[Swap] key pressed, but no entity targeted"));
+            }
             return;
         }
         Entity target = entityHit.getEntity();
 
-        // swap to slot 2 and attack in the same tick
+        // Select the swap slot, then attack: vanilla syncs the slot before the attack packet.
         player.getInventory().setSelectedSlot(swapSlot - 1);
-        // attackEntity() syncs the selected slot to the server before the attack packet
-        client.interactionManager.attackEntity(player, target);
-        player.swingHand(Hand.MAIN_HAND);
-        if (debug) player.sendMessage(Text.literal("[Swap] hit with slot " + swapSlot), true);
+        mc.gameMode.attack(player, target);
+        player.swing(InteractionHand.MAIN_HAND);
 
-        // swap back to slot 1 after the delay
-        final int back = returnSlot - 1;
-        scheduler.schedule(() -> client.execute(() -> {
-            ClientPlayerEntity p = client.player;
-            if (p == null || p.networkHandler == null) return;
-            p.getInventory().setSelectedSlot(back);
-            p.networkHandler.sendPacket(new UpdateSelectedSlotC2SPacket(back));
-        }), delayMs, TimeUnit.MILLISECONDS);
+        if (debug) {
+            player.sendSystemMessage(Component.literal("[Swap] hit with slot " + swapSlot));
+        }
+
+        int back = returnSlot - 1;
+        scheduler.schedule(() -> mc.execute(() -> returnToSlot(mc, back)), delayMs, TimeUnit.MILLISECONDS);
     }
 
-    private static int clampSlot(int s) { return Math.max(1, Math.min(9, s)); }
+    private static void returnToSlot(Minecraft mc, int zeroBasedSlot) {
+        LocalPlayer player = mc.player;
+        if (player == null || player.connection == null) {
+            return;
+        }
+        player.getInventory().setSelectedSlot(zeroBasedSlot);
+        player.connection.send(new ServerboundSetCarriedItemPacket(zeroBasedSlot));
+    }
+
+    private static int clampSlot(int slot) {
+        return Math.max(1, Math.min(9, slot));
+    }
 
     private void loadConfig() {
-        if (!Files.exists(CONFIG)) { saveConfig(); return; }
+        if (!Files.exists(CONFIG)) {
+            saveConfig();
+            return;
+        }
         try (InputStream in = Files.newInputStream(CONFIG)) {
-            Properties p = new Properties();
-            p.load(in);
-            swapSlot = clampSlot(Integer.parseInt(p.getProperty("swapSlot", "2").trim()));
-            returnSlot = clampSlot(Integer.parseInt(p.getProperty("returnSlot", "1").trim()));
-            delayMs = Math.max(0, Long.parseLong(p.getProperty("delayMs", "10").trim()));
-            debug = Boolean.parseBoolean(p.getProperty("debug", "true").trim());
+            Properties props = new Properties();
+            props.load(in);
+            swapSlot = clampSlot(Integer.parseInt(props.getProperty("swapSlot", "2").trim()));
+            returnSlot = clampSlot(Integer.parseInt(props.getProperty("returnSlot", "1").trim()));
+            delayMs = Math.max(0L, Long.parseLong(props.getProperty("delayMs", "10").trim()));
+            debug = Boolean.parseBoolean(props.getProperty("debug", "true").trim());
         } catch (IOException | NumberFormatException e) {
-            e.printStackTrace();
+            LOGGER.error("Could not read {}, using defaults", CONFIG, e);
         }
     }
 
     private void saveConfig() {
-        Properties p = new Properties();
-        p.setProperty("swapSlot", Integer.toString(swapSlot));
-        p.setProperty("returnSlot", Integer.toString(returnSlot));
-        p.setProperty("delayMs", Long.toString(delayMs));
-        p.setProperty("debug", Boolean.toString(debug));
+        Properties props = new Properties();
+        props.setProperty("swapSlot", Integer.toString(swapSlot));
+        props.setProperty("returnSlot", Integer.toString(returnSlot));
+        props.setProperty("delayMs", Long.toString(delayMs));
+        props.setProperty("debug", Boolean.toString(debug));
         try (OutputStream out = Files.newOutputStream(CONFIG)) {
-            p.store(out, "Middle Click Swap - slots 1-9, delayMs before swapping back, debug shows action bar messages");
+            props.store(out, "Middle Click Swap - slots 1-9, delayMs before swapping back, debug shows chat messages");
         } catch (IOException e) {
-            e.printStackTrace();
+            LOGGER.error("Could not write {}", CONFIG, e);
         }
     }
 }
