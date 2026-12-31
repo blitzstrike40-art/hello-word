@@ -1,23 +1,31 @@
+
 name: build
+
 on:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v6
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
-      - name: Install Gradle 9.5.1
+
+      - name: Install Gradle
         run: |
           curl -fsSL https://services.gradle.org/distributions/gradle-9.5.1-bin.zip -o gradle.zip
           unzip -q gradle.zip
-      - name: Build
-        run: ./gradle-9.5.1/bin/gradle build --no-daemon
+
+      - name: Build mod
+        working-directory: middle-click-swap/middle-click-swap
+        run: ../../gradle-9.5.1/bin/gradle build --no-daemon
+
       - uses: actions/upload-artifact@v6
         with:
           name: middle-click-swap
-          path: build/libs/*.jar
+          path: middle-click-swap/middle-click-swap/build/libs/*.jar
